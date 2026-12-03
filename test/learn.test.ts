@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PERSONAL_POLICY, review } from "../src/core/lifecycle.js";
@@ -70,6 +70,7 @@ describe("model extraction is evidence-gated", async () => {
     tags: ["NPM", "npm", "Release Flow"],
     general: true,
     confirmed_by_user: true,
+    same_as: "",
     evidence: [{ turn: 2, quote: "Scoped packages are private by default." }],
   };
   const ctx = { episode, rendered, signals, actor: "tester", maxItems: 5 };
@@ -133,12 +134,12 @@ describe("prompt", () => {
     expect(SYSTEM_PROMPT).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     const prompt = buildUserPrompt({
       transcript: "[T1 user] hi",
-      knownTitles: ["Known card"],
+      known: [{ id: "procedure-known", kind: "procedure", title: "Known card" }],
       signals: [{ kind: "confirmation", turn: 3 }],
       maxItems: 4,
     });
     expect(prompt).toContain("at most 4 items");
-    expect(prompt).toContain("- Known card");
+    expect(prompt).toContain("- [procedure-known] (procedure) Known card");
     expect(prompt).toContain("T3: confirmation");
     expect(prompt).toContain("<transcript>\n[T1 user] hi\n</transcript>");
   });
@@ -189,10 +190,13 @@ describe("learn (end to end)", () => {
 
   it("skips sessions that may still be running", async () => {
     const kb = await tempKb();
+    const modified = (
+      await stat(join(FIXTURES, "claude-code/-home-alex-code-acme-web/cc-session-1.jsonl"))
+    ).mtime;
     const report = await learn(kb, {
       sources: [ccSource()],
       provider: replay(),
-      now: new Date(), // fixture files were just written, so they look active
+      now: new Date(modified.getTime() + 60_000), // one minute after the last write
     });
     expect(report.skippedActive).toBe(1);
     expect(report.sessionsProcessed).toBe(0);

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createRedactor } from "../src/core/redact.js";
 import { ClaudeCodeSource, parseClaudeCodeTranscript } from "../src/ingest/claude-code.js";
 import { CodexSource, inferStatus, parseCodexRollout } from "../src/ingest/codex.js";
+import type { Episode } from "../src/ingest/episode.js";
 import { humanText } from "../src/ingest/fs.js";
 import { JsonlSource, parseEpisodeLines } from "../src/ingest/jsonl.js";
 import { renderEpisode } from "../src/ingest/render.js";
@@ -188,7 +189,7 @@ describe("signals", () => {
   });
 
   it("links knowledge lookups to what the person said afterwards", () => {
-    const signals = detectSignals({
+    const episode: Episode = {
       id: "e",
       source: "t",
       turns: [
@@ -210,7 +211,10 @@ describe("signals", () => {
         },
         { index: 3, role: "user", text: "that worked, thanks", tools: [], feedback: [] },
       ],
-    });
-    expect(followUps(signals)).toEqual([{ id: "procedure-deploy", followedBy: "confirmation" }]);
+    };
+    const signals = detectSignals(episode);
+    expect(followUps(episode, signals)).toEqual([
+      { id: "procedure-deploy", followedBy: "confirmation" },
+    ]);
   });
 });

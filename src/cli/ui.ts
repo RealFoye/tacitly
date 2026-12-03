@@ -1,3 +1,4 @@
+import { machineEvidence } from "../core/lifecycle.js";
 import type { Card, Status, Trust } from "../core/types.js";
 
 const useColor = () => Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
@@ -37,6 +38,8 @@ export function trustLabel(trust: Trust): string {
       return c.green(trust);
     case "confirmed":
       return c.cyan(trust);
+    case "validated":
+      return c.blue(trust);
     case "observed":
       return c.yellow(trust);
     default:
@@ -70,6 +73,7 @@ export function cardLine(card: Card): string {
 }
 
 export function cardDetail(card: Card): string {
+  const machine = machineEvidence(card);
   const lines = [
     `${c.bold(card.title)}  ${c.dim(card.id)}`,
     `${statusMark(card.status)} ${card.status} · ${trustLabel(card.trust)} · ${card.kind} · v${card.version} · ${card.scope}${card.project ? ` · ${card.project}` : ""}`,
@@ -84,6 +88,10 @@ export function cardDetail(card: Card): string {
     "",
     c.dim(
       `Seen in ${card.observations} session(s)` +
+        (machine.days > 1 ? ` on ${machine.days} days` : "") +
+        (machine.successes || machine.failures
+          ? ` · worked ${machine.successes}, failed ${machine.failures}`
+          : "") +
         (confirmers.length ? ` · confirmed by ${confirmers.join(", ")}` : "") +
         (card.reviewBy ? ` · re-verify by ${card.reviewBy}` : ""),
     ),

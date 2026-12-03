@@ -27,15 +27,44 @@ tacitly learn --source codex --since 7d
 
 Write [episode files](episode-format.md) and use `--source jsonl --path <file|dir>`.
 
-### Learning on a schedule
+### Learning automatically
 
-Sessions modified within the last `idleMinutes` (default 30) are skipped as possibly still
-running, and processed sessions are remembered, so running `learn` often is cheap:
+`tacitly learn --auto --quiet` does nothing unless 24 hours passed since the last run and at
+least 5 new sessions are waiting (both configurable under `auto` in `tacitly.json`), and a lock
+prevents overlapping runs. That makes it safe to fire after every session.
+
+Claude Code — add a `SessionEnd` hook in `~/.claude/settings.json`. It runs in the background so
+closing a session is never slowed down:
+
+```json
+{
+  "hooks": {
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "nohup npx -y tacitly learn --auto --quiet >> ~/.tacitly/learn.log 2>&1 &"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Anywhere else — a scheduled job works the same way:
 
 ```cron
 # every evening at 19:00
-0 19 * * *  tacitly learn --since 2d --limit 50 >> ~/.tacitly/learn.log 2>&1
+0 19 * * *  tacitly learn --auto --quiet >> ~/.tacitly/learn.log 2>&1
 ```
+
+Sessions modified within the last `idleMinutes` (default 30) are skipped as possibly still
+running, and processed sessions are remembered, so frequent runs are cheap. Each run ends with
+`maintain`, which validates knowledge that kept recurring and working, takes back knowledge that
+kept failing, and retires one-off candidates (see
+[Learning without clicks](concepts.md#learning-without-clicks)).
 
 ## Giving knowledge back
 

@@ -3,7 +3,7 @@ import { clip, normalize, slugify, squash } from "../core/text.js";
 import type { Evidence, Kind, SignalKind } from "../core/types.js";
 import type { Episode } from "../ingest/episode.js";
 import type { RenderedEpisode } from "../ingest/render.js";
-import { confirmedAfter, type Signal } from "../signals/detect.js";
+import { confirmedAfter, outcomeAfter, type Signal } from "../signals/detect.js";
 import type { ExtractedItem } from "./schema.js";
 
 /** A proposed card, before it is merged into a knowledge base. */
@@ -21,6 +21,8 @@ export interface Candidate {
   confirmedVia?: "session" | "feedback" | undefined;
   evidence: Evidence[];
   origin: "model" | "rule" | "agent";
+  /** Id of an existing card this restates (from the model; verified before use). */
+  sameAs?: string | undefined;
 }
 
 export interface Dropped {
@@ -114,6 +116,10 @@ export function verifyExtraction(
       continue;
     }
     const firstTurn = Math.min(...verifiedTurns);
+    // Did the path this item describes actually work? Judged from the
+    // transcript alone: the person's reaction if any, otherwise the tools.
+    const outcome = outcomeAfter(context.episode, context.signals, firstTurn);
+    for (const e of evidence) e.outcome = outcome;
     const proof = item.confirmed_by_user ? confirmedAfter(context.signals, firstTurn) : undefined;
     candidates.push({
       kind: item.kind,
@@ -139,6 +145,7 @@ export function verifyExtraction(
           ]
         : evidence,
       origin: "model",
+      sameAs: item.same_as.trim() || undefined,
     });
   }
   return { candidates, dropped };

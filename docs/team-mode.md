@@ -5,9 +5,10 @@ differences from a personal one are the defaults:
 
 | Policy                      | Personal    | Team       |
 | --------------------------- | ----------- | ---------- |
-| `activateAt`                | `confirmed` | `reviewed` |
+| `activateAt`                | `validated` | `reviewed` |
 | `reviewEveryDays`           | 120         | 180        |
 | `minConfirmationsToPromote` | 1           | 2          |
+| `candidateTtlDays`          | 60          | 90         |
 
 ## Set up
 
@@ -51,6 +52,11 @@ Thumbs-up from different users count as independent confirmations.
 tacitly inbox --kb .          # what is waiting
 tacitly review --kb .         # accept / reject / edit / confirm, one by one
 ```
+
+The queue starts with machine-validated cards — knowledge that already recurred across sessions
+and worked — so reviewers spend their time where the evidence is strongest. In a team knowledge
+base machine validation never activates a card on its own; set `policy.activateAt` to
+`"validated"` only if you want that.
 
 Or review the pull request directly: each card is a small Markdown file. Accepting moves the file
 from `inbox/` to `cards/` and sets `trust: reviewed`; rejecting moves it to `rejected/`, which

@@ -7,6 +7,7 @@ import {
   type Evidence,
   KINDS,
   type Kind,
+  PATH_OUTCOMES,
   SCOPES,
   SIGNAL_KINDS,
   STATUSES,
@@ -19,6 +20,7 @@ const EvidenceSchema = z.object({
   at: z.string(),
   signal: z.enum(SIGNAL_KINDS).catch("manual"),
   quote: z.string().optional(),
+  outcome: z.enum(PATH_OUTCOMES).optional().catch(undefined),
 });
 
 const ConfirmationSchema = z.object({
@@ -40,6 +42,7 @@ const FrontmatterSchema = z.object({
   project: z.string().optional(),
   version: z.number().int().positive().default(1),
   fingerprint: z.string().optional(),
+  version_at: z.string().optional(),
   created: z.string().optional(),
   updated: z.string().optional(),
   review_by: z.string().optional(),
@@ -105,7 +108,7 @@ export function parseCard(text: string, file?: string): Card {
   }
   if (raw && typeof raw === "object") {
     // YAML may parse ISO timestamps into Date objects depending on schema; normalise.
-    for (const key of ["created", "updated", "review_by"]) {
+    for (const key of ["created", "updated", "review_by", "version_at"]) {
       const obj = raw as Record<string, unknown>;
       if (obj[key] instanceof Date) obj[key] = (obj[key] as Date).toISOString();
     }
@@ -133,6 +136,7 @@ export function parseCard(text: string, file?: string): Card {
     project: fm.project,
     version: fm.version,
     fingerprint: fm.fingerprint ?? "",
+    versionAt: fm.version_at,
     created: toIso(fm.created, now),
     updated: toIso(fm.updated, now),
     reviewBy: fm.review_by,
@@ -161,6 +165,7 @@ export function serializeCard(card: Card): string {
   if (card.project) fm.project = card.project;
   fm.version = card.version;
   fm.fingerprint = card.fingerprint;
+  if (card.versionAt) fm.version_at = card.versionAt;
   fm.created = card.created;
   fm.updated = card.updated;
   if (card.reviewBy) fm.review_by = card.reviewBy;
@@ -177,6 +182,7 @@ export function serializeCard(card: Card): string {
         signal: e.signal,
       };
       if (e.quote) out.quote = e.quote;
+      if (e.outcome) out.outcome = e.outcome;
       return out;
     });
   }

@@ -8,7 +8,7 @@
  * Patterns cover English and Chinese. They favour precision over recall.
  */
 
-import type { SignalKind } from "../core/types.js";
+import type { PathOutcome, SignalKind } from "../core/types.js";
 import type { Episode, Turn } from "../ingest/episode.js";
 
 export interface Signal {
@@ -160,27 +160,63 @@ export function detectSignals(episode: Episode): Signal[] {
   return signals;
 }
 
-/** What happened after each knowledge lookup: did the person approve or correct afterwards? */
-export function followUps(
+export type FollowUp = "confirmation" | "correction" | "success" | "failure" | "nothing";
+
+/**
+ * How the work went after `turn`, judged without asking anyone. The window
+ * ends at the person's next message.
+ *
+ * - The person's reaction wins: approval or a thumbs-up → `success`;
+ *   a correction or a thumbs-down → `failure`.
+ * - Otherwise the tools decide ("silent success"): if the last tool call in
+ *   the window succeeded, the path worked; if it failed, it did not.
+ * - No reaction and no tool calls → `unknown`.
+ */
+export function outcomeAfter(episode: Episode, signals: Signal[], turn: number): PathOutcome {
+  return classify(episode, signals, turn).outcome;
+}
+
+function classify(
+  episode: Episode,
   signals: Signal[],
-): { id: string; followedBy: "confirmation" | "correction" | "nothing" }[] {
-  const out: { id: string; followedBy: "confirmation" | "correction" | "nothing" }[] = [];
+  turn: number,
+): { outcome: PathOutcome; followedBy: FollowUp } {
+  const nextUser = episode.turns.find((t) => t.role === "user" && t.index > turn);
+  const boundary = nextUser?.index ?? Number.POSITIVE_INFINITY;
+  const isFeedback = (k: SignalKind) => k === "feedback_up" || k === "feedback_down";
+  const reaction = signals.filter(
+    (s) => (s.turn > turn && s.turn <= boundary) || (s.turn === turn && isFeedback(s.kind)),
+  );
+  if (reaction.some((s) => s.kind === "correction" || s.kind === "feedback_down")) {
+    return { outcome: "failure", followedBy: "correction" };
+  }
+  if (reaction.some((s) => s.kind === "confirmation" || s.kind === "feedback_up")) {
+    return { outcome: "success", followedBy: "confirmation" };
+  }
+  const tools = episode.turns
+    .filter((t) => t.role === "assistant" && t.index >= turn && t.index < boundary)
+    .flatMap((t) => t.tools)
+    .filter((t) => t.status !== "unknown");
+  const last = tools[tools.length - 1];
+  if (!last) return { outcome: "unknown", followedBy: "nothing" };
+  return last.status === "ok"
+    ? { outcome: "success", followedBy: "success" }
+    : { outcome: "failure", followedBy: "failure" };
+}
+
+/**
+ * What happened after each knowledge lookup: did the person approve or
+ * correct, or did the work silently succeed or fail? Correlational, but it is
+ * how knowledge proves itself without anyone clicking anything.
+ */
+export function followUps(
+  episode: Episode,
+  signals: Signal[],
+): { id: string; followedBy: FollowUp }[] {
+  const out: { id: string; followedBy: FollowUp }[] = [];
   for (const s of signals) {
     if (s.kind !== "knowledge_retrieved") continue;
-    const after = signals.filter(
-      (x) =>
-        x.turn > s.turn &&
-        (x.kind === "confirmation" ||
-          x.kind === "correction" ||
-          x.kind === "feedback_up" ||
-          x.kind === "feedback_down"),
-    );
-    const first = after[0];
-    const followedBy = !first
-      ? "nothing"
-      : first.kind === "confirmation" || first.kind === "feedback_up"
-        ? "confirmation"
-        : "correction";
+    const { followedBy } = classify(episode, signals, s.turn);
     for (const id of (s.detail?.ids ?? "").split(",").filter(Boolean)) {
       out.push({ id, followedBy });
     }

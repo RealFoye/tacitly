@@ -9,14 +9,15 @@
 
 import type { KnowledgeBase } from "../core/kb.js";
 import { confirm, createCard, observeAgain } from "../core/lifecycle.js";
+import { type MaintainReport, maintain } from "../core/maintain.js";
 import { shortHash } from "../core/text.js";
 import type { Card } from "../core/types.js";
 import type { Episode, EpisodeRef, SourceAdapter } from "../ingest/episode.js";
 import { renderEpisode } from "../ingest/render.js";
 import { detectSignals, followUps, type Signal } from "../signals/detect.js";
 import { type Candidate, type Dropped, redactCandidate, verifyExtraction } from "./candidate.js";
-import { decide } from "./merge.js";
-import { buildUserPrompt, SYSTEM_PROMPT } from "./prompt.js";
+import { decide, type MergeDecision } from "./merge.js";
+import { buildUserPrompt, type KnownCard, SYSTEM_PROMPT } from "./prompt.js";
 import { type ExtractionProvider, ProviderError } from "./providers/types.js";
 import { extractByRules } from "./rules.js";
 
@@ -34,6 +35,14 @@ export interface LearnOptions {
   reprocess?: boolean;
   now?: Date;
   onSession?: (info: { episode: Episode; created: number; merged: number }) => void;
+  /**
+   * Gate the run like a background job ("sleep"): do nothing unless at least
+   * `minHours` passed since the last run and `minSessions` new sessions are
+   * waiting. Safe to call from a hook after every session.
+   */
+  auto?: { minHours: number; minSessions: number };
+  /** Run `maintain` afterwards (auto-validation, expiry, outcomes). Default true. */
+  maintain?: boolean;
 }
 
 export interface LearnReport {
@@ -51,6 +60,10 @@ export interface LearnReport {
   dropped: Dropped[];
   redactions: number;
   errors: { session: string; message: string }[];
+  /** Set when the run did nothing on purpose (auto gate, or another run in progress). */
+  skippedRun?: string;
+  /** What upkeep did after learning: validated, demoted, expired... */
+  maintenance?: MaintainReport;
 }
 
 function emptyReport(): LearnReport {
@@ -85,6 +98,19 @@ function isTrivial(episode: Episode): boolean {
 
 export async function learn(kb: KnowledgeBase, options: LearnOptions): Promise<LearnReport> {
   const now = options.now ?? new Date();
+  if (options.dryRun) return run(kb, options, now);
+  const release = await kb.lock(now);
+  if (!release) {
+    return { ...emptyReport(), skippedRun: "another learn run is in progress" };
+  }
+  try {
+    return await run(kb, options, now);
+  } finally {
+    await release();
+  }
+}
+
+async function run(kb: KnowledgeBase, options: LearnOptions, now: Date): Promise<LearnReport> {
   const report = emptyReport();
   const state = await kb.readState();
   const limit = options.limit ?? Number.POSITIVE_INFINITY;
@@ -104,6 +130,25 @@ export async function learn(kb: KnowledgeBase, options: LearnOptions): Promise<L
     }
   }
   refs.sort((a, b) => a.modifiedAt.getTime() - b.modifiedAt.getTime());
+
+  if (options.auto) {
+    const hoursSince = state.lastRunAt
+      ? (now.getTime() - Date.parse(state.lastRunAt)) / 3_600_000
+      : Number.POSITIVE_INFINITY;
+    if (hoursSince < options.auto.minHours) {
+      report.skippedRun = `last run ${hoursSince.toFixed(1)}h ago (waits ${options.auto.minHours}h)`;
+      return report;
+    }
+    const waiting = refs.filter(
+      (ref) =>
+        state.processed[`file:${ref.source}:${ref.path}`] !== ref.fingerprint &&
+        (options.includeActive || now.getTime() - ref.modifiedAt.getTime() >= idleMs),
+    ).length;
+    if (waiting < options.auto.minSessions) {
+      report.skippedRun = `${waiting} new session(s) waiting (waits for ${options.auto.minSessions})`;
+      return report;
+    }
+  }
   const adapters = new Map(options.sources.map((s) => [s.name, s]));
   let aborted = false;
 
@@ -176,7 +221,9 @@ export async function learn(kb: KnowledgeBase, options: LearnOptions): Promise<L
 
   if (!options.dryRun) {
     for (const card of writes.values()) await kb.save(card);
+    state.lastRunAt = now.toISOString();
     await kb.writeState(state);
+    if (options.maintain ?? true) report.maintenance = await maintain(kb, { now });
   }
   return report;
 }
@@ -211,7 +258,7 @@ async function processEpisode(
       transcript: rendered.text,
       project: episode.project,
       title: episode.title ? kb.redactor(episode.title).text : undefined,
-      knownTitles: cards.filter((c) => c.trust !== "rejected").map((c) => c.title),
+      known: knownCards(cards, episode.project),
       signals,
       maxItems: kb.config.distill.maxItemsPerSession,
     });
@@ -238,7 +285,7 @@ async function processEpisode(
 
   for (const candidate of candidates) {
     report.redactions += redactCandidate(candidate, kb.redactor);
-    const decision = decide(candidate, working());
+    const decision = resolveSameAs(candidate, working()) ?? decide(candidate, working());
     if (decision.action === "suppress") {
       report.suppressed++;
       if (!options.dryRun) {
@@ -335,7 +382,8 @@ async function recordUse(
   if (options.dryRun) return;
   const known = new Set(cards.map((c) => c.id));
   const seen = new Set<string>();
-  for (const use of followUps(signals)) {
+  const versions = new Map(cards.map((c) => [c.id, c.version]));
+  for (const use of followUps(episode, signals)) {
     if (!known.has(use.id) || seen.has(use.id)) continue;
     seen.add(use.id);
     await kb.ledger.append({
@@ -345,6 +393,32 @@ async function recordUse(
       session: episode.id,
       source: episode.source,
       followedBy: use.followedBy,
+      version: versions.get(use.id)!,
     });
   }
+}
+
+/**
+ * The model may say an item restates a known card. Believe it only if that
+ * card exists and is of the same kind; otherwise fall back to similarity.
+ */
+function resolveSameAs(candidate: Candidate, cards: Card[]): MergeDecision | undefined {
+  if (!candidate.sameAs) return undefined;
+  const target = cards.find((c) => c.id === candidate.sameAs && c.kind === candidate.kind);
+  if (!target) return undefined;
+  if (target.trust === "rejected") return { action: "suppress", target, score: 1 };
+  return { action: "merge", target, score: 1 };
+}
+
+/** Cards the model should know about: same project first, then most recently updated. */
+function knownCards(cards: Card[], project: string | undefined): KnownCard[] {
+  return cards
+    .filter((c) => c.trust !== "rejected")
+    .sort(
+      (a, b) =>
+        Number(b.project === project) - Number(a.project === project) ||
+        b.updated.localeCompare(a.updated),
+    )
+    .slice(0, 150)
+    .map((c) => ({ id: c.id, kind: c.kind, title: c.title }));
 }

@@ -59,6 +59,18 @@ export async function maintainCommand(argv: string[]): Promise<number> {
   }
   if (!report.changed.length) out(c.dim("No status changes."));
   for (const ch of report.changed) out(`${ch.id}: ${ch.from} → ${c.bold(ch.to)}`);
+  if (report.validated.length) {
+    out();
+    out(c.blue(`Auto-validated (kept recurring and kept working): ${report.validated.join(", ")}`));
+  }
+  if (report.demoted.length) {
+    out(
+      c.yellow(`Taken back (machine-validated, then kept failing): ${report.demoted.join(", ")}`),
+    );
+  }
+  if (report.expired.length) {
+    out(c.dim(`Expired one-off candidates: ${report.expired.join(", ")}`));
+  }
   if (report.stale.length) {
     out();
     out(c.yellow(`${report.stale.length} stale card(s) need a look:`));

@@ -15,6 +15,8 @@ export const ExtractedItemSchema = z.object({
   tags: z.array(z.string()),
   general: z.boolean(),
   confirmed_by_user: z.boolean(),
+  /** Id of an already-known card this item restates, or "" when it is new. */
+  same_as: z.string().default(""),
   evidence: z.array(z.object({ turn: z.number().int(), quote: z.string() })),
 });
 

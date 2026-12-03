@@ -6,7 +6,7 @@
  */
 import type { CardUsage } from "./ledger.js";
 import { tokenize } from "./text.js";
-import { type Card, type Kind, trustRank } from "./types.js";
+import { type Card, type Kind, TRUST_LEVELS, trustRank } from "./types.js";
 
 const FIELD_WEIGHTS = { title: 3, summary: 2, tags: 2, when: 1.5, body: 1 } as const;
 const K1 = 1.2;
@@ -103,7 +103,7 @@ export function search(cards: Card[], query: string, options: SearchOptions = {}
     // Relevance blends BM25 (relative to the best hit) with query coverage so a
     // single rare word cannot outrank a card that matches the whole question.
     const relevance = 0.7 * (score / max) + 0.3 * coverage;
-    const trust = trustRank(card.trust) / 3; // observed≈.33, confirmed≈.67, reviewed=1
+    const trust = trustRank(card.trust) / (TRUST_LEVELS.length - 1); // reviewed = 1
     const ageDays = Math.max(0, (now.getTime() - Date.parse(card.updated)) / 86_400_000);
     const freshness = Number.isFinite(ageDays) ? 0.5 ** (ageDays / 180) : 0.5;
     const u = options.usage?.get(card.id);
@@ -117,8 +117,12 @@ export function search(cards: Card[], query: string, options: SearchOptions = {}
       card,
       score: Math.round(final * 1000) / 1000,
       relevance: Math.round(relevance * 1000) / 1000,
+      // Only a person's word lifts the "check before relying on it" flag.
       needsVerification:
-        card.status === "stale" || card.trust === "observed" || card.status === "candidate",
+        card.status === "stale" ||
+        card.status === "candidate" ||
+        card.trust === "observed" ||
+        card.trust === "validated",
     });
   }
   results.sort((a, b) => b.score - a.score || a.card.id.localeCompare(b.card.id));

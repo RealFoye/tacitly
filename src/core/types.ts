@@ -30,11 +30,14 @@ export const KIND_DESCRIPTIONS: Record<Kind, string> = {
  *
  * - `rejected`  a person said it is wrong; never served.
  * - `observed`  extracted from real work; nobody vouched for it yet.
+ * - `validated` no person vouched for it, but the machine has evidence: it
+ *               kept recurring in independent sessions and those paths
+ *               worked, or agents used it repeatedly and the work succeeded.
  * - `confirmed` a person signalled that it worked (approval in the session,
  *               a thumbs-up, or `tacitly confirm`).
  * - `reviewed`  a reviewer read the card text itself and accepted it.
  */
-export const TRUST_LEVELS = ["rejected", "observed", "confirmed", "reviewed"] as const;
+export const TRUST_LEVELS = ["rejected", "observed", "validated", "confirmed", "reviewed"] as const;
 export type Trust = (typeof TRUST_LEVELS)[number];
 
 /**
@@ -65,6 +68,10 @@ export const SIGNAL_KINDS = [
 ] as const;
 export type SignalKind = (typeof SIGNAL_KINDS)[number];
 
+/** How the work went after the knowledge was applied, judged without a person. */
+export const PATH_OUTCOMES = ["success", "failure", "unknown"] as const;
+export type PathOutcome = (typeof PATH_OUTCOMES)[number];
+
 /** Where a card came from. Quotes are redacted and short. */
 export interface Evidence {
   source: string;
@@ -72,6 +79,8 @@ export interface Evidence {
   at: string;
   signal: SignalKind;
   quote?: string | undefined;
+  /** Did the path this evidence belongs to end well? */
+  outcome?: PathOutcome | undefined;
 }
 
 /** A person vouching for a specific version of a card. */
@@ -98,6 +107,8 @@ export interface Card {
   version: number;
   /** Hash of the content. Trust is bound to it: change the content, lose the trust. */
   fingerprint: string;
+  /** When the current wording started (set on edits). Older machine evidence does not count for it. */
+  versionAt?: string | undefined;
   created: string;
   updated: string;
   /** After this date the card is served as stale until someone re-verifies it. */
@@ -111,6 +122,18 @@ export interface Card {
   body: string;
 }
 
+export interface AutoValidatePolicy {
+  enabled: boolean;
+  /** Independent sessions in which the knowledge appeared. */
+  minSessions: number;
+  /** Distinct days across those sessions (one long day of retries is not recurrence). */
+  minDays: number;
+  /** Sessions in which the path ended well (tools succeeded, nobody corrected it). */
+  minSuccesses: number;
+  /** Alternatively: later sessions that looked it up and then succeeded, with no failures. */
+  minSuccessfulUses: number;
+}
+
 export interface Policy {
   /** Minimum trust before a card leaves the inbox and is served. */
   activateAt: Trust;
@@ -118,10 +141,14 @@ export interface Policy {
   reviewEveryDays: number;
   /** Distinct people who must confirm before a promotion is suggested. */
   minConfirmationsToPromote: number;
-  /** Agent-reported "wrong" outcomes (outnumbering "helped") that mark a card stale. */
+  /** Failures after use (outnumbering successes) that mark a card stale. */
   staleAfterWrong: number;
   /** Evidence entries kept per card. */
   maxEvidence: number;
+  /** Learning without clicks: when the machine may mark knowledge `validated`. */
+  autoValidate: AutoValidatePolicy;
+  /** Candidates not seen again within this many days are retired. 0 disables. */
+  candidateTtlDays: number;
 }
 
 export function trustRank(trust: Trust): number {

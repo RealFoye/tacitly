@@ -44,7 +44,9 @@ export type LedgerEvent =
       session: string;
       source: string;
       /** What happened after the agent looked the card up in that session. Correlational. */
-      followedBy: "confirmation" | "correction" | "nothing";
+      followedBy: "confirmation" | "correction" | "success" | "failure" | "nothing";
+      /** Card version when the session was processed. */
+      version?: number;
     }
   | {
       t: "review";
@@ -63,7 +65,28 @@ export interface CardUsage {
   usedInSessions: number;
   confirmedAfterUse: number;
   correctedAfterUse: number;
+  /** Later sessions that used it and silently succeeded (tools worked, nobody objected). */
+  succeededAfterUse: number;
+  /** Later sessions that used it and silently failed. */
+  failedAfterUse: number;
   lastUsed?: string;
+}
+
+/** The outcome tally lifecycle rules use: human and silent signals combined. */
+export function tallyOf(u: CardUsage | undefined): {
+  helped: number;
+  wrong: number;
+  notApplicable: number;
+  succeededAfterUse: number;
+  failedAfterUse: number;
+} {
+  return {
+    helped: u?.helped ?? 0,
+    wrong: u?.wrong ?? 0,
+    notApplicable: u?.notApplicable ?? 0,
+    succeededAfterUse: (u?.confirmedAfterUse ?? 0) + (u?.succeededAfterUse ?? 0),
+    failedAfterUse: (u?.correctedAfterUse ?? 0) + (u?.failedAfterUse ?? 0),
+  };
 }
 
 export function emptyUsage(): CardUsage {
@@ -76,6 +99,8 @@ export function emptyUsage(): CardUsage {
     usedInSessions: 0,
     confirmedAfterUse: 0,
     correctedAfterUse: 0,
+    succeededAfterUse: 0,
+    failedAfterUse: 0,
   };
 }
 
@@ -149,10 +174,13 @@ export class Ledger {
           break;
         }
         case "session_use": {
+          if (e.version !== undefined && !current(e.id, e.version)) break;
           const u = get(e.id);
           u.usedInSessions++;
           if (e.followedBy === "confirmation") u.confirmedAfterUse++;
           if (e.followedBy === "correction") u.correctedAfterUse++;
+          if (e.followedBy === "success") u.succeededAfterUse++;
+          if (e.followedBy === "failure") u.failedAfterUse++;
           break;
         }
         default:

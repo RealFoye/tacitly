@@ -35,9 +35,15 @@ like code_, and _measured by whether it helped_. That is what tacitly does.
 - **Evidence or it didn't happen.** Every card cites verbatim quotes from the session it came
   from. If a quote cannot be found in the transcript, the item is dropped. A model saying "the
   user confirmed this" is only believed when an approval actually appears in the transcript.
-- **Trust is earned and bound to the words.** Cards move from `observed` → `confirmed` (a person
-  said it worked) → `reviewed` (a person read the card). Edit the text and trust resets, unless
-  the editor reviews it. Late feedback about old wording never blesses new wording.
+- **Learns without clicks.** People rarely press thumbs-up, so the machine keeps score too: did
+  the path work (the person's reaction, or else whether the tools succeeded)? Did the same
+  knowledge come back in other sessions, on other days? Did it help the sessions that used it?
+  Knowledge that keeps recurring and keeps working is validated automatically; knowledge that
+  keeps failing is taken back.
+- **Trust is earned and bound to the words.** Cards move from `observed` → `validated` (the
+  machine has evidence) → `confirmed` (a person said it worked) → `reviewed` (a person read the
+  card). Edit the text and trust resets, unless the editor reviews it. Late feedback about old
+  wording never blesses new wording.
 - **Personal first, team by promotion.** Learn privately. Share a card with your team and it
   lands in the team's inbox; when several people independently promote the same knowledge, the
   confirmations add up for the reviewer. Nobody's one-off habit becomes team policy by accident.
@@ -67,8 +73,12 @@ Learning uses a model to read sessions. By default that is Claude via the Anthro
 
 ```bash
 tacitly learn --since 14d         # reads Claude Code and Codex sessions from the last 14 days
-tacitly review                    # accept, reject, edit or confirm what was learned
+tacitly review                    # optional: accept, reject, edit or confirm what was learned
 ```
+
+Then let it run on its own: `tacitly learn --auto --quiet` only works when a day has passed and
+enough new sessions are waiting, so you can call it after every session — for example from a
+Claude Code `SessionEnd` hook ([how](docs/integrations.md#learning-automatically)).
 
 Give it back to your agents:
 
@@ -109,14 +119,17 @@ node dist/cli/index.js inbox --kb /tmp/demo-kb
    procedures, pitfalls, terms, clarifications, examples — is extracted by a model that must
    quote its evidence. Items are verified against the transcript, redacted, then merged with
    what is already known (seen again → more evidence; matches a rejected idea → suppressed).
-4. **Review.** New cards wait in `inbox/`. A personal knowledge base activates cards a person
-   confirmed; a team knowledge base requires a reviewer. `tacitly review` is a two-minute
-   triage; in teams it is a pull request.
+4. **Validate.** New cards wait in `inbox/`. A personal knowledge base activates them once the
+   machine has evidence (recurring, working paths) or a person confirmed them; a team knowledge
+   base requires a reviewer, with machine-validated cards first in the queue. `tacitly review`
+   is a two-minute triage; in teams it is a pull request.
 5. **Use.** Agents search and read cards through MCP, procedures become Agent Skills, and the
    highest-value preferences and pitfalls go into `AGENTS.md`.
-6. **Measure.** Every lookup, read and reported outcome lands in a local ledger.
-   `tacitly stats` shows what was learned, what is used, and what helps; `tacitly maintain`
-   applies review dates, flags cards reported wrong, and finds duplicates.
+6. **Measure.** Every lookup, read and reported outcome lands in a local ledger, and later
+   sessions show whether work went well after a card was used. After every `learn`,
+   `tacitly maintain` validates what keeps working, takes back what keeps failing, retires
+   one-off candidates, applies review dates and finds duplicates. `tacitly stats` shows what was
+   learned, what is used, and what helps.
 
 ### Knowledge cards
 
@@ -170,12 +183,13 @@ See [docs/team-mode.md](docs/team-mode.md).
 
 ## Where it fits
 
-|                                                            | Focus                                          | tacitly's relationship                                           |
-| ---------------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------- |
-| Agent Skills                                               | a portable format for procedural knowledge     | tacitly _produces_ skills from real work and keeps them current  |
-| Memory layers (Mem0, Letta, Zep/Graphiti, …)               | facts and context about a user or conversation | complementary; tacitly holds reviewed, shareable know-how        |
-| Self-improving agents (skill learning, evolving playbooks) | an agent rewriting its own instructions        | tacitly adds human signals, evidence checks, review and rollback |
-| LLM wikis / "company brain"                                | organising documents and notes                 | tacitly learns from _doing_, and tracks whether it helped        |
+|                                                            | Focus                                          | tacitly's relationship                                                  |
+| ---------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------- |
+| Agent Skills                                               | a portable format for procedural knowledge     | tacitly _produces_ skills from real work and keeps them current         |
+| Memory layers (Mem0, Letta, Zep/Graphiti, …)               | facts and context about a user or conversation | complementary; tacitly holds reviewed, shareable know-how               |
+| Self-improving agents (skill learning, evolving playbooks) | an agent rewriting its own instructions        | tacitly adds human signals, evidence checks, review and rollback        |
+| LLM wikis / "company brain"                                | organising documents and notes                 | tacitly learns from _doing_, and tracks whether it helped               |
+| Background memory consolidation (e.g. "auto-dream")        | periodically merging an agent's notes          | same rhythm; tacitly also scores whether each piece of knowledge worked |
 
 ## Privacy
 

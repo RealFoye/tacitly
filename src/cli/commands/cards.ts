@@ -8,7 +8,15 @@ import { parseCard, serializeCard } from "../../core/card.js";
 import type { KnowledgeBase } from "../../core/kb.js";
 import { changeContent, confirm, review } from "../../core/lifecycle.js";
 import { search } from "../../core/search.js";
-import { type Card, isKind, KINDS, type Kind, STATUSES, type Status } from "../../core/types.js";
+import {
+  type Card,
+  isKind,
+  KINDS,
+  type Kind,
+  STATUSES,
+  type Status,
+  trustRank,
+} from "../../core/types.js";
 import { openKb, openKbs } from "../context.js";
 import { c, cardDetail, cardLine, out, UsageError } from "../ui.js";
 
@@ -303,7 +311,13 @@ export async function reviewCommand(argv: string[]): Promise<number> {
     ? await Promise.all(positionals.map((id) => kb.resolve(id)))
     : all
         .filter((card) => card.status === "candidate" || card.status === "stale")
-        .sort((a, b) => b.observations - a.observations || a.created.localeCompare(b.created));
+        .sort(
+          // Machine-validated first: they have the most evidence behind them.
+          (a, b) =>
+            trustRank(b.trust) - trustRank(a.trust) ||
+            b.observations - a.observations ||
+            a.created.localeCompare(b.created),
+        );
   if (!queue.length) {
     out(c.dim("Nothing to review."));
     return 0;

@@ -12,6 +12,10 @@
  * 4. Expiry means "re-verify", not "delete". Past `reviewBy` a card is served
  *    as stale; a successful use or a confirmation renews it.
  * 5. Agent-reported failures can mark a card stale. Only a person can reject.
+ * 6. The machine can vouch, a little. Knowledge that keeps recurring in
+ *    independent sessions and keeps working becomes `validated` without any
+ *    click; if it then keeps failing, the machine takes that back. Only
+ *    `observed` and `validated` are ever changed automatically.
  */
 import { fingerprintOf } from "./card.js";
 import {
@@ -24,20 +28,34 @@ import {
   type Trust,
 } from "./types.js";
 
+export const DEFAULT_AUTO_VALIDATE = {
+  enabled: true,
+  minSessions: 3,
+  minDays: 2,
+  minSuccesses: 2,
+  minSuccessfulUses: 2,
+};
+
+/** Personal: machine-validated knowledge is used automatically. */
 export const DEFAULT_PERSONAL_POLICY: Policy = {
-  activateAt: "confirmed",
+  activateAt: "validated",
   reviewEveryDays: 120,
   minConfirmationsToPromote: 1,
   staleAfterWrong: 2,
   maxEvidence: 8,
+  autoValidate: { ...DEFAULT_AUTO_VALIDATE },
+  candidateTtlDays: 60,
 };
 
+/** Team: machine validation ranks the review queue, but a reviewer still decides. */
 export const DEFAULT_TEAM_POLICY: Policy = {
   activateAt: "reviewed",
   reviewEveryDays: 180,
   minConfirmationsToPromote: 2,
   staleAfterWrong: 2,
   maxEvidence: 12,
+  autoValidate: { ...DEFAULT_AUTO_VALIDATE },
+  candidateTtlDays: 90,
 };
 
 const DAY_MS = 86_400_000;
@@ -139,6 +157,7 @@ export function changeContent(
   next.fingerprint = fingerprint;
   next.version = card.version + 1;
   next.updated = now.toISOString();
+  next.versionAt = now.toISOString();
   if (options.reviewedBy) {
     next.trust = "reviewed";
     next.confirmations = [
@@ -221,6 +240,8 @@ export function observeAgain(card: Card, evidence: Evidence, policy: Policy, now
   if (seen) return card;
   return {
     ...card,
+    // Knowledge that expired from the inbox comes back when it recurs.
+    status: card.status === "retired" && card.trust !== "rejected" ? "candidate" : card.status,
     observations: card.observations + 1,
     evidence: [...card.evidence, evidence].slice(-policy.maxEvidence),
     updated: now.toISOString(),
@@ -240,6 +261,10 @@ export interface OutcomeTally {
   helped: number;
   wrong: number;
   notApplicable: number;
+  /** Later sessions that used the card and then went well (approval or silent success). */
+  succeededAfterUse?: number;
+  /** Later sessions that used the card and then went badly (correction or failure). */
+  failedAfterUse?: number;
 }
 
 /**
@@ -249,11 +274,101 @@ export interface OutcomeTally {
  */
 export function applyOutcomes(card: Card, tally: OutcomeTally, policy: Policy, now: Date): Card {
   if (card.status !== "active" && card.status !== "stale") return card;
-  if (tally.wrong >= policy.staleAfterWrong && tally.wrong > tally.helped) {
+  const good = tally.helped + (tally.succeededAfterUse ?? 0);
+  const bad = tally.wrong + (tally.failedAfterUse ?? 0);
+  if (bad >= policy.staleAfterWrong && bad > good) {
+    // The machine vouched for it, the machine takes it back.
+    if (card.trust === "validated") {
+      return settle({ ...card, trust: "observed", status: "candidate" }, policy, now);
+    }
     return card.status === "stale" ? card : { ...card, status: "stale" };
   }
-  if (tally.helped > 0) return renew(card, policy, now);
+  if (good > 0) return renew(card, policy, now);
   return card;
+}
+
+export interface MachineEvidence {
+  sessions: number;
+  days: number;
+  successes: number;
+  failures: number;
+  successfulUses: number;
+  failedUses: number;
+}
+
+/** What the machine knows about a card, counting only evidence for its current wording. */
+export function machineEvidence(card: Card, tally?: OutcomeTally): MachineEvidence {
+  const evidence = card.evidence.filter((e) => !card.versionAt || e.at >= card.versionAt);
+  const sessions = new Map<string, string | undefined>();
+  const days = new Set<string>();
+  for (const e of evidence) {
+    if (e.signal === "agent_proposal" || e.signal === "manual") continue;
+    const key = `${e.source}:${e.session}`;
+    if (!sessions.has(key) || e.outcome === "success" || e.outcome === "failure") {
+      sessions.set(key, e.outcome);
+    }
+    days.add(e.at.slice(0, 10));
+  }
+  const outcomes = [...sessions.values()];
+  return {
+    // Evidence is capped, so the observation count is the better session total
+    // as long as the wording has not changed.
+    sessions: card.versionAt ? sessions.size : Math.max(sessions.size, card.observations),
+    days: days.size,
+    successes: outcomes.filter((o) => o === "success").length,
+    failures: outcomes.filter((o) => o === "failure").length,
+    successfulUses: (tally?.helped ?? 0) + (tally?.succeededAfterUse ?? 0),
+    failedUses: (tally?.wrong ?? 0) + (tally?.failedAfterUse ?? 0),
+  };
+}
+
+/**
+ * Learning without clicks. An `observed` card becomes `validated` when either
+ *
+ * - it recurred: seen in enough independent sessions, on enough different
+ *   days, and those paths mostly ended well; or
+ * - it proved itself: agents looked it up in later sessions and the work
+ *   went well each time.
+ *
+ * It never applies when failures outweigh successes.
+ */
+export function autoValidate(
+  card: Card,
+  tally: OutcomeTally | undefined,
+  policy: Policy,
+  now: Date,
+): Card {
+  const rules = policy.autoValidate;
+  if (!rules.enabled || card.trust !== "observed" || card.status === "retired") return card;
+  const ev = machineEvidence(card, tally);
+  if (ev.failedUses > ev.successfulUses) return card;
+  if (ev.failures > 0 && ev.failures >= ev.successes) return card;
+  const recurred =
+    ev.sessions >= rules.minSessions &&
+    ev.days >= rules.minDays &&
+    ev.successes >= rules.minSuccesses;
+  const proven = ev.successfulUses >= rules.minSuccessfulUses && ev.failedUses === 0;
+  if (!recurred && !proven) return card;
+  const next = settle({ ...card, trust: "validated", updated: now.toISOString() }, policy, now);
+  return renew(next, policy, now);
+}
+
+/**
+ * Keep the inbox from silting up: a candidate that was seen once and never
+ * again within `candidateTtlDays` is retired (not rejected, so it comes back
+ * if it recurs later).
+ */
+export function expireCandidate(card: Card, policy: Policy, now: Date): Card {
+  if (policy.candidateTtlDays <= 0) return card;
+  if (card.status !== "candidate" || card.trust !== "observed") return card;
+  if (card.observations >= policy.autoValidate.minSessions) return card;
+  const lastSeenMs = Math.max(
+    Date.parse(card.updated),
+    ...card.evidence.map((e) => Date.parse(e.at)).filter(Number.isFinite),
+  );
+  const ageDays = (now.getTime() - lastSeenMs) / DAY_MS;
+  if (!(ageDays > policy.candidateTtlDays)) return card;
+  return { ...card, status: "retired" };
 }
 
 /** Re-evaluate status (e.g. review dates passing). */

@@ -61,6 +61,10 @@ Self-improving systems can amplify their own mistakes. tacitly limits this by de
 
 - agents can only _propose_ knowledge (it goes to the inbox) and _flag_ it (it turns stale);
   only people can accept or reject;
+- machine validation needs independent recurrence (several sessions on different days) plus
+  successful outcomes, is labelled as such everywhere, is taken back automatically when uses
+  start failing, and never activates team knowledge unless a team opts in; set
+  `policy.autoValidate.enabled: false` to rely on people only;
 - trust is bound to the exact wording; any change resets it;
 - every change is a file diff in git, reviewable and revertible;
 - rejected ideas are kept so they are suppressed if learned again.

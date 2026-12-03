@@ -21,6 +21,9 @@ Options:
   --replay <file>      for --provider replay: recorded extractions
   --include-active     also read sessions modified in the last idleMinutes
   --reprocess          ignore what was already processed
+  --auto               run like a background job: only if 24h passed and 5 new sessions
+                       wait (tacitly.json "auto"); safe to call from a hook after every session
+  --quiet              print nothing unless something was learned or went wrong
   --dry-run            show what would be learned without writing anything
   --json               machine-readable report
   --kb <dir>           knowledge base (default ~/.tacitly/kb)`;
@@ -43,6 +46,8 @@ export async function learnCommand(argv: string[]): Promise<number> {
       "include-active": { type: "boolean", default: false },
       reprocess: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
+      auto: { type: "boolean", default: false },
+      quiet: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
       kb: { type: "string", multiple: true },
     },
@@ -58,7 +63,8 @@ export async function learnCommand(argv: string[]): Promise<number> {
   });
   const sources = makeSources(kb, values.source, values.path);
   const limit = Number(values.limit);
-  if (!values.json) {
+  const quiet = values.quiet || values.json;
+  if (!quiet) {
     err(
       c.dim(
         `Learning into ${kb.name} from ${sources.map((s) => s.name).join(", ")}` +
@@ -75,7 +81,15 @@ export async function learnCommand(argv: string[]): Promise<number> {
     dryRun: values["dry-run"],
     includeActive: values["include-active"],
     reprocess: values.reprocess,
-    onSession: values.json
+    ...(values.auto
+      ? {
+          auto: {
+            minHours: kb.config.auto.minHours ?? 24,
+            minSessions: kb.config.auto.minSessions ?? 5,
+          },
+        }
+      : {}),
+    onSession: quiet
       ? undefined
       : ({ episode, created, merged }) => {
           const what = [created ? `${created} new` : "", merged ? `${merged} seen again` : ""]
@@ -93,6 +107,14 @@ export async function learnCommand(argv: string[]): Promise<number> {
     out(JSON.stringify(report, null, 2));
     return report.errors.length && !report.sessionsProcessed ? 1 : 0;
   }
+  if (report.skippedRun) {
+    if (!values.quiet) out(c.dim(`Nothing to do: ${report.skippedRun}.`));
+    return 0;
+  }
+  const m = report.maintenance;
+  const learnedSomething =
+    report.created.length || report.merged.length || m?.validated.length || m?.demoted.length;
+  if (values.quiet && !learnedSomething && !report.errors.length) return 0;
   out();
   out(
     `${c.bold(String(report.sessionsProcessed))} session(s) processed` +
@@ -112,6 +134,12 @@ export async function learnCommand(argv: string[]): Promise<number> {
     );
   }
   if (report.redactions) out(c.dim(`${report.redactions} sensitive value(s) redacted.`));
+  if (m && (m.validated.length || m.demoted.length || m.expired.length)) {
+    out(
+      `${c.blue(String(m.validated.length))} auto-validated (kept recurring and kept working) · ` +
+        `${m.demoted.length} taken back (kept failing) · ${m.expired.length} one-off candidate(s) expired`,
+    );
+  }
   if (report.pending) {
     out(c.yellow(`${report.pending} more session(s) pending; run again or raise --limit.`));
   }

@@ -94,6 +94,9 @@ export function renderSkill(card: Card, cards: Card[]): string {
     `_Learned from ${card.observations} session${card.observations === 1 ? "" : "s"}; trust: ${card.trust}` +
       `${confirmers ? `, confirmed by ${confirmers} ${confirmers === 1 ? "person" : "people"}` : ""}` +
       `${card.reviewBy ? `; re-verify by ${card.reviewBy}` : ""}. ` +
+      (card.trust === "validated"
+        ? "Validated automatically because it kept recurring in sessions that worked; no person has reviewed it yet, so check the result. "
+        : "") +
       `If this skill is wrong or outdated, say so, so it can be fixed._`,
     ``,
   );

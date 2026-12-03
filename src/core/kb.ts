@@ -28,6 +28,16 @@ const PolicySchema = z.object({
   minConfirmationsToPromote: z.number().int().positive(),
   staleAfterWrong: z.number().int().positive(),
   maxEvidence: z.number().int().positive(),
+  autoValidate: z
+    .object({
+      enabled: z.boolean(),
+      minSessions: z.number().int().positive(),
+      minDays: z.number().int().positive(),
+      minSuccesses: z.number().int().nonnegative(),
+      minSuccessfulUses: z.number().int().positive(),
+    })
+    .partial(),
+  candidateTtlDays: z.number().int().nonnegative(),
 });
 
 const ConfigSchema = z.object({
@@ -82,6 +92,11 @@ const ConfigSchema = z.object({
     .default({}),
   /** Sessions modified more recently than this are treated as still running. */
   idleMinutes: z.number().nonnegative().default(30),
+  /** Gate for `learn --auto`: run at most every `minHours`, once `minSessions` new sessions wait. */
+  auto: z
+    .object({ minHours: z.number().nonnegative(), minSessions: z.number().int().positive() })
+    .partial()
+    .default({}),
 });
 
 export type KbConfig = z.infer<typeof ConfigSchema>;
@@ -125,7 +140,11 @@ export class KnowledgeBase {
     readonly config: KbConfig,
   ) {
     const defaults = config.scope === "personal" ? DEFAULT_PERSONAL_POLICY : DEFAULT_TEAM_POLICY;
-    this.policy = { ...defaults, ...config.policy };
+    this.policy = {
+      ...defaults,
+      ...config.policy,
+      autoValidate: { ...defaults.autoValidate, ...config.policy.autoValidate },
+    };
     this.ledger = new Ledger(join(dir, ".tacitly", "events.jsonl"));
     this.redactor = createRedactor(config.redaction);
     this.strictRedactor = createRedactor({
@@ -204,6 +223,7 @@ export class KnowledgeBase {
             }
           : { jsonl: { paths: [] } },
       idleMinutes: 30,
+      auto: { minHours: 24, minSessions: 5 },
     };
     await writeFile(join(root, CONFIG_FILE), `${JSON.stringify(config, null, 2)}\n`, "utf8");
     await writeFile(join(root, ".gitignore"), ".tacitly/\n", "utf8");
@@ -317,6 +337,34 @@ export class KnowledgeBase {
     return target;
   }
 
+  /**
+   * Take the learning lock so two runs (say, two editor windows firing the
+   * same hook) do not process the same sessions. Returns a release function,
+   * or undefined when another live run holds the lock. Locks older than an
+   * hour are treated as left over from a crash.
+   */
+  async lock(now = new Date()): Promise<(() => Promise<void>) | undefined> {
+    const file = join(this.dir, ".tacitly", "learn.lock");
+    await mkdir(join(this.dir, ".tacitly"), { recursive: true });
+    const body = JSON.stringify({ pid: process.pid, at: now.toISOString() });
+    try {
+      await writeFile(file, body, { encoding: "utf8", flag: "wx" });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      let at = 0;
+      try {
+        at = Date.parse((JSON.parse(await readFile(file, "utf8")) as { at: string }).at);
+      } catch {
+        // unreadable lock: treat as stale
+      }
+      if (Number.isFinite(at) && now.getTime() - at < 3_600_000) return undefined;
+      await writeFile(file, body, "utf8");
+    }
+    return async () => {
+      await rm(file, { force: true });
+    };
+  }
+
   stateFile(): string {
     return join(this.dir, ".tacitly", "state.json");
   }
@@ -324,7 +372,10 @@ export class KnowledgeBase {
   async readState(): Promise<KbState> {
     try {
       const raw = JSON.parse(await readFile(this.stateFile(), "utf8")) as Partial<KbState>;
-      return { processed: raw.processed ?? {} };
+      return {
+        processed: raw.processed ?? {},
+        ...(raw.lastRunAt ? { lastRunAt: raw.lastRunAt } : {}),
+      };
     } catch {
       return { processed: {} };
     }
@@ -339,6 +390,8 @@ export class KnowledgeBase {
 export interface KbState {
   /** `<source>:<session id>` → fingerprint of the session file when it was processed. */
   processed: Record<string, string>;
+  /** When `learn` last completed (used by `learn --auto`). */
+  lastRunAt?: string;
 }
 
 function kbReadme(name: string, scope: Scope): string {

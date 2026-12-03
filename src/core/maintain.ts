@@ -1,15 +1,34 @@
 /**
- * Periodic upkeep ("sleep"): apply review dates and reported outcomes, and
- * surface what needs a person's attention: stale cards, likely duplicates,
- * and cards ready to be promoted to a team.
+ * Periodic upkeep — tacitly's "sleep". Runs after every `learn` and on its own:
+ *
+ * - apply review dates (active → stale when it is time to re-verify);
+ * - apply outcomes from people, agents and later sessions (renew what helps,
+ *   flag or take back what keeps failing);
+ * - validate knowledge that keeps recurring and keeps working, without clicks;
+ * - retire one-off candidates that never came back;
+ * - surface what needs a person: stale cards, likely duplicates, cards ready
+ *   to share with a team.
  */
 import type { KnowledgeBase } from "./kb.js";
-import { applyOutcomes, readyToPromote, refresh } from "./lifecycle.js";
+import { tallyOf } from "./ledger.js";
+import {
+  applyOutcomes,
+  autoValidate,
+  expireCandidate,
+  readyToPromote,
+  refresh,
+} from "./lifecycle.js";
 import { MERGE_THRESHOLD_DUPLICATES, similarPairs } from "./similar.js";
 import type { Card } from "./types.js";
 
 export interface MaintainReport {
   changed: { id: string; from: string; to: string }[];
+  /** observed → validated by machine evidence. */
+  validated: string[];
+  /** validated → observed because it kept failing. */
+  demoted: string[];
+  /** candidates retired because they were never seen again. */
+  expired: string[];
   stale: string[];
   promotable: string[];
   duplicates: { a: string; b: string; score: number }[];
@@ -26,6 +45,9 @@ export async function maintain(
   const usage = await kb.ledger.usage(versions);
   const report: MaintainReport = {
     changed: [],
+    validated: [],
+    demoted: [],
+    expired: [],
     stale: [],
     promotable: [],
     duplicates: [],
@@ -33,20 +55,23 @@ export async function maintain(
   };
   const updated: Card[] = [];
   for (const card of cards) {
+    const tally = tallyOf(usage.get(card.id));
     let next = refresh(card, kb.policy, now);
-    const u = usage.get(card.id);
-    if (u) {
-      next = applyOutcomes(
-        next,
-        { helped: u.helped, wrong: u.wrong, notApplicable: u.notApplicable },
-        kb.policy,
-        now,
-      );
+    next = applyOutcomes(next, tally, kb.policy, now);
+    next = autoValidate(next, tally, kb.policy, now);
+    next = expireCandidate(next, kb.policy, now);
+
+    if (card.trust === "observed" && next.trust === "validated") report.validated.push(card.id);
+    if (card.trust === "validated" && next.trust === "observed") report.demoted.push(card.id);
+    if (card.status === "candidate" && next.status === "retired") report.expired.push(card.id);
+    if (next.status !== card.status) {
+      report.changed.push({ id: card.id, from: card.status, to: next.status });
     }
-    if (next.status !== card.status || next.reviewBy !== card.reviewBy) {
-      if (next.status !== card.status) {
-        report.changed.push({ id: card.id, from: card.status, to: next.status });
-      }
+    if (
+      next.status !== card.status ||
+      next.trust !== card.trust ||
+      next.reviewBy !== card.reviewBy
+    ) {
       if (!options.dryRun) await kb.save(next);
     }
     updated.push(next);
