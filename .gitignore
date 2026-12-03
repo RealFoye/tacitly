@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+# local tacitly state inside example or test knowledge bases
+.tacitly/
+examples/**/out/

@@ -1,0 +1,94 @@
+{
+  "analytics-bot:sql-001": {
+    "items": [
+      {
+        "kind": "pitfall",
+        "title": "sales_orders 没有 region 字段，按区域统计需关联 dim_store",
+        "summary": "按区域统计订单时，不能直接按 sales_orders.region 过滤，要关联门店维表按 store_region 过滤。",
+        "when": "按地区、大区统计订单或销售额时",
+        "body": "- 症状：`column \"region\" does not exist`。\n- 原因：区域属于门店属性，只存在于维表 `dw.dim_store.store_region`。\n- 做法：`JOIN dw.dim_store s ON o.store_id = s.store_id`，再按 `s.store_region` 过滤。",
+        "tags": ["sql", "sales", "region"],
+        "general": false,
+        "confirmed_by_user": true,
+        "evidence": [
+          {
+            "turn": 3,
+            "quote": "sales_orders 表没有 region 字段，地区信息在门店维表 dim_store 的 store_region 上"
+          }
+        ]
+      },
+      {
+        "kind": "procedure",
+        "title": "按区域查询某周销售额",
+        "summary": "关联门店维表后按 store_region 过滤，并用半开区间限定自然周。",
+        "when": "用户问某个区域某一周的销售额时",
+        "body": "1. 从 `dw.sales_orders o` 出发，`JOIN dw.dim_store s ON o.store_id = s.store_id`。\n2. 用 `s.store_region = :region` 过滤区域。\n3. 时间用半开区间：`o.order_date >= :week_start AND o.order_date < :week_start + interval '7 day'`。\n4. 汇总 `sum(o.amount)`；每次按当前日期重新计算，不要复用旧数字。",
+        "tags": ["sql", "sales", "region"],
+        "general": false,
+        "confirmed_by_user": true,
+        "evidence": [
+          {
+            "turn": 3,
+            "quote": "改为关联门店维表"
+          }
+        ]
+      },
+      {
+        "kind": "term",
+        "title": "华东 means the East China sales region",
+        "summary": "A made-up item whose quote is not in the transcript; it must be dropped.",
+        "when": "",
+        "body": "Should never be saved.",
+        "tags": [],
+        "general": false,
+        "confirmed_by_user": false,
+        "evidence": [
+          {
+            "turn": 1,
+            "quote": "this sentence never appears in the session"
+          }
+        ]
+      }
+    ]
+  },
+  "analytics-bot:sql-002": {
+    "items": [
+      {
+        "kind": "clarification",
+        "title": "GMV 未说明口径时先确认含不含退款",
+        "summary": "GMV 有含退款的下单口径和扣除退款的净额口径，用户没说明时先问清楚。",
+        "when": "用户问 GMV 但没说明口径时",
+        "body": "先问：要含退款的下单 GMV，还是扣除退款后的净 GMV？\n得到回答前不要出数。",
+        "tags": ["metrics", "gmv"],
+        "general": false,
+        "confirmed_by_user": false,
+        "evidence": [
+          {
+            "turn": 2,
+            "quote": "含退款的下单 GMV，和扣除退款后的净 GMV"
+          }
+        ]
+      }
+    ]
+  },
+  "analytics-bot:sql-003": {
+    "items": [
+      {
+        "kind": "pitfall",
+        "title": "sales_orders 没有 region 字段，按区域统计需关联 dim_store",
+        "summary": "按区域统计订单时，不能直接按 sales_orders.region 过滤，要关联门店维表按 store_region 过滤。",
+        "when": "按地区、大区统计订单或销售额时",
+        "body": "- 症状：`column \"region\" does not exist`。\n- 原因：区域属于门店属性，只存在于维表 `dw.dim_store.store_region`。\n- 做法：`JOIN dw.dim_store s ON o.store_id = s.store_id`，再按 `s.store_region` 过滤。",
+        "tags": ["sql", "sales", "region"],
+        "general": false,
+        "confirmed_by_user": true,
+        "evidence": [
+          {
+            "turn": 2,
+            "quote": "sales_orders 表没有 region 字段，需要关联 dim_store"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "name": "tacitly",
+  "version": "0.1.0",
+  "description": "Turn what your AI agents learn tacitly into knowledge your team can trust: evidence-backed, reviewable, versioned, and shipped as Agent Skills, AGENTS.md and MCP.",
+  "keywords": [
+    "agent-skills",
+    "skills",
+    "mcp",
+    "knowledge-management",
+    "agent-memory",
+    "claude-code",
+    "codex",
+    "agents-md",
+    "llm"
+  ],
+  "homepage": "https://github.com/RealFoye/tacitly#readme",
+  "bugs": {
+    "url": "https://github.com/RealFoye/tacitly/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RealFoye/tacitly.git"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "tacitly": "dist/cli/index.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.map",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "docs"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

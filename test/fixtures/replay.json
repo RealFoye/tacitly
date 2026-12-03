@@ -1,0 +1,74 @@
+{
+  "claude-code:cc-session-1": {
+    "items": [
+      {
+        "kind": "procedure",
+        "title": "Publish a scoped npm package",
+        "summary": "Build, then publish scoped packages with --access public.",
+        "when": "publishing an @scope/ package to the public registry",
+        "body": "1. `pnpm build`\n2. `pnpm publish --access public` (scoped packages are private by default)",
+        "tags": ["npm", "release"],
+        "general": true,
+        "confirmed_by_user": true,
+        "evidence": [
+          {
+            "turn": 2,
+            "quote": "Scoped packages are private by default. Retrying with --access public."
+          }
+        ]
+      },
+      {
+        "kind": "pitfall",
+        "title": "npm publish fails with 402 for scoped packages",
+        "summary": "A 402 Payment Required error on publish means the scoped package was published as private.",
+        "when": "npm publish returns 402",
+        "body": "Symptom: `npm ERR! 402 Payment Required`.\nCause: scoped packages default to private.\nFix: add `--access public`.",
+        "tags": ["npm", "release"],
+        "general": true,
+        "confirmed_by_user": false,
+        "evidence": [
+          {
+            "turn": 2,
+            "quote": "npm ERR! 402 Payment Required"
+          }
+        ]
+      },
+      {
+        "kind": "term",
+        "title": "Invented item",
+        "summary": "Quote not in transcript.",
+        "when": "",
+        "body": "Never saved.",
+        "tags": [],
+        "general": true,
+        "confirmed_by_user": true,
+        "evidence": [
+          {
+            "turn": 1,
+            "quote": "publish everything to production right now"
+          }
+        ]
+      }
+    ]
+  },
+  "codex:cx-session-1": {
+    "items": [
+      {
+        "kind": "procedure",
+        "title": "Run the ETL tests through uv",
+        "summary": "Run pytest via uv run so the project environment (with pyarrow) is used.",
+        "when": "running tests in the data pipeline",
+        "body": "Run `uv run pytest tests/etl`; plain `pytest` misses project dependencies.",
+        "tags": ["python", "uv", "tests"],
+        "general": false,
+        "confirmed_by_user": true,
+        "evidence": [
+          {
+            "turn": 2,
+            "quote": "The tests pass when run through uv run"
+          }
+        ]
+      }
+    ]
+  }
+}
